@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Realistic Shadow - Full Controls</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; }
+        #info { 
+            position: absolute; top: 10px; width: 100%; text-align: center; 
+            color: #fff; font-family: sans-serif; text-shadow: 1px 1px 2px black; 
+            pointer-events: none; z-index: 10; 
+        }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #fff; font-family: sans-serif; text-shadow: 1px 1px 2px black;
+            pointer-events: none; z-index: 10; background: rgba(0, 0, 0, 0.4);
+            padding: 8px 12px; border-radius: 4px; display: none;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="info">Shadow Generator - Full Controls + Export</div>
+    <div id="loading">Loading 0%</div>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { GUI } from 'three/addons/libs/lil-gui.module.min.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- 1. Init ---
+        const scene = new THREE.Scene();
+        
+        // Perspective Camera for standard viewing
+        const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(0, 1.0, 5.0); 
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true; 
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap; 
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // --- 2. Assets ---
+        const loadingEl = document.getElementById('loading');
+        const failedLoads = [];
+        const loadingManager = new THREE.LoadingManager();
+        loadingManager.onStart = () => {
+            loadingEl.textContent = 'Loading 0%';
+            loadingEl.style.display = 'block';
+        };
+        loadingManager.onProgress = (url, itemsLoaded, itemsTotal) => {
+            const percent = Math.round((itemsLoaded / itemsTotal) * 100);
+            loadingEl.textContent = `Loading ${percent}%`;
+        };
+        loadingManager.onError = (url) => {
+            failedLoads.push(url);
+            console.error(`Failed to load: ${url}`);
+            loadingEl.textContent = 'Failed to load asset. Check console.';
+            loadingEl.style.display = 'block';
+        };
+        loadingManager.onLoad = () => {
+            if (failedLoads.length === 0) {
+                loadingEl.style.display = 'none';
+            } else {
+                loadingEl.textContent = `Failed to load ${failedLoads.length} asset(s). Check console.`;
+                loadingEl.style.display = 'block';
+            }
+            initScene();
+        };
+
+        const textureLoader = new THREE.TextureLoader(loadingManager);
+        // Ensure filenames match your actual files (case-sensitive)
+        const bgTexture = textureLoader.load('./background.JPG');
+        const depthTexture = textureLoader.load('./depth_map.png');
+        const kidTexture = textureLoader.load('./foreground1.JPG');
+        
+        bgTexture.colorSpace = THREE.SRGBColorSpace;
+        kidTexture.colorSpace = THREE.SRGBColorSpace;
+
+        // --- 3. Scene Setup ---
+        let planeWidth = 8;
+        let planeHeight = 6;
+        let visualMaterial;
+        let visualMesh;
+        let kidMesh;
+        let dirLight;
+        let params;
+
+        // Initial Position
+        const initialX = -0.203;
+        const initialY = -1.116;
+        const initialZ = 2.408;
+
+        function initScene() {
+            if (bgTexture.image && bgTexture.image.width && bgTexture.image.height) {
+                const imageAspect = bgTexture.image.width / bgTexture.image.height;
+                planeHeight = 6;
+                planeWidth = planeHeight * imageAspect;
+            }
+
+            const planeGeometry = new THREE.PlaneGeometry(planeWidth, planeHeight, 256, 256);
+
+            // Sky Layer
+            const skyMaterial = new THREE.MeshBasicMaterial({ map: bgTexture, side: THREE.DoubleSide });
+            const skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(planeWidth, planeHeight), skyMaterial);
+            skyMesh.position.z = -0.1;
+            skyMesh.receiveShadow = false;
+            scene.add(skyMesh);
+
+            // Ground Visual Layer
+            visualMaterial = new THREE.MeshStandardMaterial({
+                map: bgTexture,
+                displacementMap: depthTexture,
+                displacementScale: 2.226,
+                alphaMap: depthTexture,
+                transparent: false,
+                alphaTest: 0.002,
+                roughness: 0.8, metalness: 0.1
+            });
+            visualMesh = new THREE.Mesh(planeGeometry, visualMaterial);
+            visualMesh.receiveShadow = true;
+            visualMesh.rotation.x = -0.1; // Maintain 3D angle for standard viewing
+            scene.add(visualMesh);
+
+            // Kid (Subject)
+            const kidGeometry = new THREE.PlaneGeometry(1.8, 2.7);
+            const kidMaterial = new THREE.MeshStandardMaterial({
+                map: kidTexture, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide
+            });
+            kidMesh = new THREE.Mesh(kidGeometry, kidMaterial);
+            kidMesh.position.set(initialX, initialY, initialZ);
+            kidMesh.castShadow = true;
+            scene.add(kidMesh);
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+            dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+            dirLight.position.set(8, 6, 4);
+            dirLight.castShadow = true;
+            dirLight.shadow.bias = -0.0001;
+            dirLight.shadow.mapSize.set(2048, 2048);
+            dirLight.shadow.radius = 4;
+            scene.add(dirLight);
+
+            // --- 4. GUI Controls (Complete Control Panel) ---
+            const gui = new GUI();
+            params = {
+                showKid: true,
+                skyCutoff: 0.002,
+                
+                // Position
+                kidX: initialX,
+                kidY: initialY,
+                kidZ: initialZ,
+
+                // Lighting
+                lightAngle: 50.4,
+                lightElevation: 5,
+                shadowSoftness: 4,
+
+                // 3D Depth
+                displacementStrength: 2.226,
+
+                // Export Function
+                saveImage: function() { saveHighRes(); }
+            };
+
+            // > Control Subject Visibility
+            gui.add(params, 'showKid').name('Show Subject').onChange(v => {
+                kidMesh.material.colorWrite = v;
+                kidMesh.material.depthWrite = v;
+            });
+
+            // > Sky Fix
+            const fixFolder = gui.addFolder('Sky Fix');
+            fixFolder.add(params, 'skyCutoff', 0.0, 0.1).name('Sky Cutoff').onChange(v => {
+                visualMaterial.alphaTest = v;
+            });
+
+            // > Position Control
+            const posFolder = gui.addFolder('Subject Position');
+            posFolder.add(params, 'kidX', -3.5, 3.5).name('Left / Right').onChange(v => { kidMesh.position.x = v; });
+            posFolder.add(params, 'kidY', -3.0, 1.0).name('Up / Down').onChange(v => { kidMesh.position.y = v; });
+            posFolder.add(params, 'kidZ', 0.5, 4.0).name('Front / Back').onChange(v => { kidMesh.position.z = v; });
+
+            // > Lighting Control
+            const lightFolder = gui.addFolder('Light Control');
+            lightFolder.add(params, 'lightAngle', 0, 360).name('Angle').onChange(updateLight);
+            lightFolder.add(params, 'lightElevation', 5, 90).name('Elevation').onChange(updateLight);
+            lightFolder.add(params, 'shadowSoftness', 1, 10).name('Softness').onChange(v => { dirLight.shadow.radius = v; });
+
+            // > 3D Depth Control
+            const bonusFolder = gui.addFolder('Bonus: Depth Warp');
+            bonusFolder.add(params, 'displacementStrength', 0, 3.0).name('3D Depth Scale').onChange(v => {
+                visualMaterial.displacementScale = v;
+            });
+
+            // > Export Folder
+            const exportFolder = gui.addFolder('Export (High Res)');
+            exportFolder.add(params, 'saveImage').name('Save Photo');
+            exportFolder.open();
+
+            updateLight(); // Initialize lights
+        }
+
+        // Light Update Function
+        function updateLight() {
+            if (!dirLight || !params) return;
+            const radAngle = THREE.MathUtils.degToRad(params.lightAngle);
+            const radElevation = THREE.MathUtils.degToRad(params.lightElevation);
+            const distance = 12;
+            dirLight.position.set(
+                distance * Math.cos(radElevation) * Math.cos(radAngle),
+                distance * Math.sin(radElevation),
+                distance * Math.cos(radElevation) * Math.sin(radAngle)
+            );
+        }
+
+        // ==========================================
+        // Core Magic: Export using Orthographic Camera
+        // ==========================================
+        function saveHighRes() {
+            if (!bgTexture.image || !visualMesh) return;
+            console.log("Starting Orthographic Capture...");
+
+            const imgWidth = bgTexture.image.width;
+            const imgHeight = bgTexture.image.height;
+
+            // 1. Backup current state
+            const originalRot = visualMesh.rotation.x;
+            const originalRendererSize = new THREE.Vector2();
+            renderer.getSize(originalRendererSize);
+            const originalPixelRatio = renderer.getPixelRatio();
+
+            // 2. Create a temporary "Scanner" camera (Orthographic)
+            // Viewport size strictly equals our plane size.
+            const orthoCamera = new THREE.OrthographicCamera(
+                -planeWidth / 2, planeWidth / 2,   // left, right
+                planeHeight / 2, -planeHeight / 2, // top, bottom
+                0.1, 100                           // near, far
+            );
+            orthoCamera.position.set(0, 0, 10); // Placed directly above
+            orthoCamera.lookAt(0, 0, 0);
+
+            // 3. Pause controls & flatten terrain
+            controls.enabled = false;
+            // Key: Reset terrain rotation to zero. In Ortho view, background becomes flat, but shadows remain warped!
+            visualMesh.rotation.x = 0; 
+            scene.updateMatrixWorld(true); // Force update
+
+            // 4. Set High-Res Resolution
+            renderer.setPixelRatio(1);
+            renderer.setSize(imgWidth, imgHeight, false);
+
+            // 5. Render (Shoot with Ortho Camera!)
+            renderer.render(scene, orthoCamera);
+
+            // 6. Save
+            try {
+                const link = document.createElement('a');
+                link.href = renderer.domElement.toDataURL('image/jpeg', 1.0);
+                link.download = 'ortho_perfect_result.jpg';
+                link.click();
+            } catch(e) { console.error(e); }
+
+            // 7. Restore original 3D view
+            renderer.setPixelRatio(originalPixelRatio);
+            renderer.setSize(originalRendererSize.width, originalRendererSize.height, false);
+            visualMesh.rotation.x = originalRot; // Restore tilt angle
+            controls.enabled = true; 
+            
+            // Render once more with original Perspective Camera to restore display
+            renderer.render(scene, camera);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(controls.enabled) controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+        
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>

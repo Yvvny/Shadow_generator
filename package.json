@@ -1,0 +1,14 @@
+{
+  "name": "shadow-generator",
+  "version": "1.0.0",
+  "description": "Three.js-based shadow generator with depth-map displacement and high-res export.",
+  "main": "index.html",
+  "scripts": {
+    "start": "http-server -c-1 -p 8080",
+    "start:npx": "npx http-server -c-1 -p 8080"
+  },
+  "devDependencies": {
+    "http-server": "^14.1.1"
+  },
+  "license": "MIT"
+}
